@@ -24,7 +24,7 @@ Watch for file changes and run a lint-test-build-run loop:
 Run mutation tests:
 
 ```bash
-cargo mutants
+cargo mutants --all-features
 ```
 
 Build for release:
