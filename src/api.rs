@@ -83,27 +83,21 @@ impl std::error::Error for Error {}
 #[derive(Debug)]
 pub struct Api {
     agent: Agent,
-    retry_attempts: usize,
     domain: String,
     key: ApiKey,
 }
 
 impl Api {
     pub fn new(key: ApiKey, domain: String) -> Self {
-        Self::new_with_retry_attempts(key, domain, 5)
-    }
-
-    fn new_with_retry_attempts(key: ApiKey, domain: String, retry_attempts: usize) -> Self {
         Self {
             agent: configure_agent(),
-            retry_attempts,
             key,
             domain,
         }
     }
 
     pub fn list(&self) -> Result<ListResponse, Error> {
-        let list_response_json: String = retry(self.retry_attempts, || {
+        let list_response_json: String = retry(|| {
             self.agent
                 .get(format!("{BASE_URL}/dnsListRecords"))
                 .query_pairs([
@@ -140,7 +134,7 @@ impl Api {
     }
 
     pub fn update(&self, record: &ListResponseRecord, ip: &str) -> Result<(), Error> {
-        let update_response_json: String = retry(self.retry_attempts, || {
+        let update_response_json: String = retry(|| {
             self.agent
                 .get(format!("{BASE_URL}/dnsUpdateRecord"))
                 .query_pairs([
@@ -195,13 +189,18 @@ fn configure_agent() -> Agent {
         .into()
 }
 
-fn retry<T, F, E>(attempts: usize, f: F) -> Result<T, E>
+#[cfg(not(test))]
+const RETRY_ATTEMPTS: usize = 5;
+#[cfg(test)]
+const RETRY_ATTEMPTS: usize = 0;
+
+fn retry<T, F, E>(f: F) -> Result<T, E>
 where
     F: Fn() -> Result<T, E>,
     E: std::error::Error,
 {
     retry::retry_with_index(
-        retry::delay::Exponential::from_millis(1_000).take(attempts),
+        retry::delay::Exponential::from_millis(1_000).take(RETRY_ATTEMPTS),
         |attempt| {
             f().map_err(|e| {
                 println!("Error on attempt {attempt}: {e:?}");
@@ -260,17 +259,19 @@ mod tests {
         }
     }
 
+    fn get_api() -> Api {
+        Api::new(
+            ApiKey("test api key".to_string()),
+            "test domain".to_string(),
+        )
+    }
+
     mod new {
         use super::*;
 
         #[test]
         fn has_expected_config() {
-            let api = Api::new(
-                ApiKey("test api key".to_string()),
-                "test domain".to_string(),
-            );
-
-            assert_eq!(api.retry_attempts, 5);
+            let api = get_api();
 
             let config = api.agent.config();
             assert_eq!(config.timeouts().global, Some(Duration::from_secs(5)));
@@ -280,14 +281,6 @@ mod tests {
                 RootCerts::PlatformVerifier
             ));
         }
-    }
-
-    fn get_api() -> Api {
-        Api::new_with_retry_attempts(
-            ApiKey("test api key".to_string()),
-            "test domain".to_string(),
-            0,
-        )
     }
 
     #[cfg(feature = "_test")]
@@ -397,13 +390,13 @@ mod tests {
                     },
                     reply: ListResponseReply {
                         code: 300,
-                        resource_record: vec!(ListResponseRecord {
+                        resource_record: vec![ListResponseRecord {
                             record_id: "test id".to_string(),
                             type_: "A".to_string(),
                             host: "dyn".to_string(),
                             value: "10.0.0.2".to_string(),
                             ttl: 1000,
-                        })
+                        }]
                     },
                 }
             );
